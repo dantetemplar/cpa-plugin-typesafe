@@ -48,7 +48,7 @@ jobs:
             ext: dylib
           - goos: darwin
             goarch: arm64
-            runner: macos-15
+            runner: macos-15-intel
             ext: dylib
           - goos: windows
             goarch: amd64
