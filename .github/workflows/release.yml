@@ -4,36 +4,182 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+env:
+  PLUGIN_ID: cpa-typesafe
+
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
       - name: Test
         run: CGO_ENABLED=1 go test ./...
-      - name: Build Linux amd64 plugin
+      - name: Vet
+        run: CGO_ENABLED=1 go vet ./...
+
+  build:
+    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: test
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            runner: ubuntu-24.04
+            ext: so
+          - goos: linux
+            goarch: arm64
+            runner: ubuntu-24.04-arm
+            ext: so
+          - goos: darwin
+            goarch: amd64
+            runner: macos-15-intel
+            ext: dylib
+          - goos: darwin
+            goarch: arm64
+            runner: macos-15
+            ext: dylib
+          - goos: windows
+            goarch: amd64
+            runner: windows-2025
+            ext: dll
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Resolve version
         run: |
-          CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -buildmode=c-shared -ldflags="-s -w" -o cpa-typesafe.so .
-      - name: Package release assets
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="0.0.0-dev"
+          fi
+          echo "VERSION=${VERSION}" >> "${GITHUB_ENV}"
+      - name: Build shared library
+        env:
+          CGO_ENABLED: "1"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          out_dir="dist/${PLUGIN_ID}-${GOOS}-${GOARCH}"
+          mkdir -p "${out_dir}"
+          go build -trimpath -buildmode=c-shared \
+            -ldflags "-s -w -X main.pluginVersion=${VERSION}" \
+            -o "${out_dir}/${PLUGIN_ID}.${{ matrix.ext }}" .
+          rm -f "${out_dir}/${PLUGIN_ID}.h"
+      - name: Upload library
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PLUGIN_ID }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/${{ env.PLUGIN_ID }}-${{ matrix.goos }}-${{ matrix.goarch }}/*
+          if-no-files-found: error
+
+  build-windows-arm64:
+    name: Build windows/arm64
+    needs: test
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Resolve version
+        id: version
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="0.0.0-dev"
+          fi
+          echo "VERSION=${VERSION}" >> "${GITHUB_ENV}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+      - name: Build Windows ARM64 shared library
+        timeout-minutes: 45
+        uses: go-cross/cgo-actions@v1
+        env:
+          GOFLAGS: -trimpath -buildmode=c-shared
+        with:
+          dir: .
+          packages: .
+          targets: windows-arm64
+          out-dir: dist/${{ env.PLUGIN_ID }}-windows-arm64
+          output: ${{ env.PLUGIN_ID }}.dll
+          flags: -ldflags=-s -w
+          x-flags: main.pluginVersion=${{ steps.version.outputs.version }}
+      - name: Remove generated header
+        run: rm -f "dist/${PLUGIN_ID}-windows-arm64/${PLUGIN_ID}.h" go-cross-bin.h
+      - name: Upload library
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PLUGIN_ID }}-windows-arm64
+          path: dist/${{ env.PLUGIN_ID }}-windows-arm64/*
+          if-no-files-found: error
+
+  release:
+    name: Package and publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - build
+      - build-windows-arm64
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download libraries
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Package release archives
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
-          mkdir -p dist
-          zip -j "dist/cpa-typesafe_${version}_linux_amd64.zip" cpa-typesafe.so
-          (cd dist && sha256sum "cpa-typesafe_${version}_linux_amd64.zip" > checksums.txt)
-          cat dist/checksums.txt
+          prefix="dist/${PLUGIN_ID}-"
+          mkdir -p release
+          count=0
+          for dir in dist/${PLUGIN_ID}-*; do
+            [ -d "${dir}" ] || continue
+            target="${dir#"${prefix}"}"
+            goos="${target%-*}"
+            goarch="${target##*-}"
+            lib=$(find "${dir}" -maxdepth 1 -type f -name "${PLUGIN_ID}.*" | head -n 1)
+            if [ -z "${lib}" ]; then
+              echo "missing plugin library in ${dir}" >&2
+              exit 1
+            fi
+            zip -j "release/${PLUGIN_ID}_${version}_${goos}_${goarch}.zip" "${lib}"
+            count=$((count + 1))
+          done
+          if [ "${count}" -ne 6 ]; then
+            echo "expected 6 platform archives, got ${count}" >&2
+            exit 1
+          fi
+          (cd release && sha256sum ${PLUGIN_ID}_*.zip > checksums.txt && cat checksums.txt)
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           files: |
-            dist/cpa-typesafe_*_linux_amd64.zip
-            dist/checksums.txt
+            release/cpa-typesafe_*.zip
+            release/checksums.txt

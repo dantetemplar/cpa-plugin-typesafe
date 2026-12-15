@@ -71,7 +71,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unsafe"
 )
@@ -84,7 +83,6 @@ const (
 	schemaVersion        uint32 = 13
 	providerID                  = "typesafe"
 	pluginName                  = "TypeSafe"
-	pluginVersion               = "0.5.0"
 	author                      = "dantetemplar"
 	repository                  = "https://github.com/dantetemplar/cpa-plugin-typesafe"
 	authFileName                = "typesafe.json"
@@ -96,6 +94,9 @@ const (
 	resourcePathSuffix          = "/v0/resource/plugins/cpa-typesafe"
 	consoleUserAgent            = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 )
+
+// pluginVersion is a variable so release builds can override it with -ldflags -X.
+var pluginVersion = "0.6.0"
 
 var consoleBillingURL = "https://console.typesafe.ai/api/billing/overview"
 
@@ -1236,8 +1237,8 @@ func withUsageLock(path string, fn func()) {
 		return
 	}
 	defer lockFile.Close()
-	if errLock := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX); errLock == nil {
-		defer func() { _ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN) }()
+	if unlock, errLock := lockFileExclusive(lockFile); errLock == nil {
+		defer unlock()
 	}
 	fn()
 }

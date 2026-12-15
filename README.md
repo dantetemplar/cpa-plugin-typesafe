@@ -29,13 +29,17 @@ from the management UI (**Plugins → Store**).
 
 ### Manual
 
-1. Download `cpa-typesafe_<version>_linux_amd64.zip` and `checksums.txt` from
-   [Releases](../../releases).
+1. Download the archive for your platform and architecture plus `checksums.txt`
+   from [Releases](../../releases):
+   `cpa-typesafe_<version>_<darwin|linux|windows>_<amd64|arm64>.zip`.
 2. Verify and extract the library into your CPA plugins directory:
    ```bash
    sha256sum -c checksums.txt
    unzip cpa-typesafe_<version>_linux_amd64.zip -d /root/cliproxyapi/plugins/
    ```
+   Each archive contains the platform library at its root:
+   `cpa-typesafe.so` on Linux, `cpa-typesafe.dylib` on macOS, and
+   `cpa-typesafe.dll` on Windows.
 3. Enable plugins in `config.yaml`:
    ```yaml
    plugins:
@@ -165,15 +169,24 @@ CGO_ENABLED=1 go build -trimpath -buildmode=c-shared \
   -ldflags="-s -w" -o cpa-typesafe.so .
 ```
 
-Release assets follow the plugin store conventions:
+Release assets follow the plugin store conventions and cover every supported
+platform:
 
 ```text
-cpa-typesafe_<version>_linux_amd64.zip   (contains cpa-typesafe.so at zip root)
+cpa-typesafe_<version>_darwin_amd64.zip   (contains cpa-typesafe.dylib)
+cpa-typesafe_<version>_darwin_arm64.zip   (contains cpa-typesafe.dylib)
+cpa-typesafe_<version>_linux_amd64.zip    (contains cpa-typesafe.so)
+cpa-typesafe_<version>_linux_arm64.zip    (contains cpa-typesafe.so)
+cpa-typesafe_<version>_windows_amd64.zip  (contains cpa-typesafe.dll)
+cpa-typesafe_<version>_windows_arm64.zip  (contains cpa-typesafe.dll)
 checksums.txt
 ```
 
-Linux/macOS builds are supported by the current source (`syscall.Flock` is used
-for state file locking). Windows is not built yet.
+State-file locking uses `flock` on Unix and `LockFileEx` on Windows
+(`filelock_unix.go` / `filelock_windows.go`), so all six targets build from the
+same source. The release workflow in `.github/workflows/release.yml` builds the
+full matrix, packages one archive per target, and publishes `checksums.txt`
+covering every archive.
 
 ## License
 

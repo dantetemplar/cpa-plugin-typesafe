@@ -8,16 +8,97 @@ on:
 permissions:
   contents: read
 
+env:
+  PLUGIN_ID: cpa-typesafe
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: Test
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
       - name: Test
         run: CGO_ENABLED=1 go test ./...
-      - name: Build
-        run: CGO_ENABLED=1 go build -trimpath -buildmode=c-shared -ldflags="-s -w" -o cpa-typesafe.so .
+      - name: Vet
+        run: CGO_ENABLED=1 go vet ./...
+
+  build:
+    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: test
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            runner: ubuntu-24.04
+            ext: so
+          - goos: linux
+            goarch: arm64
+            runner: ubuntu-24.04-arm
+            ext: so
+          - goos: darwin
+            goarch: amd64
+            runner: macos-15-intel
+            ext: dylib
+          - goos: darwin
+            goarch: arm64
+            runner: macos-15
+            ext: dylib
+          - goos: windows
+            goarch: amd64
+            runner: windows-2025
+            ext: dll
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build shared library
+        env:
+          CGO_ENABLED: "1"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          out_dir="dist/${PLUGIN_ID}-${GOOS}-${GOARCH}"
+          mkdir -p "${out_dir}"
+          go build -trimpath -buildmode=c-shared \
+            -ldflags "-s -w" \
+            -o "${out_dir}/${PLUGIN_ID}.${{ matrix.ext }}" .
+          rm -f "${out_dir}/${PLUGIN_ID}.h"
+
+  build-windows-arm64:
+    name: Build windows/arm64
+    needs: test
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build Windows ARM64 shared library
+        timeout-minutes: 45
+        uses: go-cross/cgo-actions@v1
+        env:
+          GOFLAGS: -trimpath -buildmode=c-shared
+        with:
+          dir: .
+          packages: .
+          targets: windows-arm64
+          out-dir: dist/${{ env.PLUGIN_ID }}-windows-arm64
+          output: ${{ env.PLUGIN_ID }}.dll
+          flags: -ldflags=-s -w
