@@ -1,0 +1,10 @@
+*.so
+*.h
+*.dylib
+*.dll
+*.zip
+checksums.txt
+dist/
+.env
+cookie
+*.lock

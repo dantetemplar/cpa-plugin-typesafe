@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TypeSafe — CLIProxyAPI</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f6f8; --panel: #ffffff; --border: #dfe3ea; --text: #1d2430;
+    --muted: #667085; --accent: #0f766e; --accent-hover: #0b5f59;
+    --ok-bg: #e7f6ee; --ok-text: #166534; --warn-bg: #fff4e5; --warn-text: #9a4b00;
+    --err-bg: #fdecec; --err-text: #b42318; --code-bg: #f1f3f6; --input-bg: #ffffff;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Ubuntu, Cantarell, sans-serif;
+  }
+  html[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #14171c; --panel: #1c2129; --border: #303846; --text: #e7ebf2;
+    --muted: #98a2b3; --accent: #2dd4bf; --accent-hover: #5eead4;
+    --ok-bg: #12301f; --ok-text: #86efac; --warn-bg: #3a2a12; --warn-text: #fcd34d;
+    --err-bg: #3a1a1a; --err-text: #fca5a5; --code-bg: #11151b; --input-bg: #151a21;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px clamp(16px, 3vw, 40px) 48px; background: var(--bg); color: var(--text); font: 14px/1.5 var(--sans); }
+  .wrap { max-width: 980px; margin: 0 auto; display: grid; gap: 18px; }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 12px; }
+  .sub, .muted, .hint { color: var(--muted); font-size: 13px; }
+  .hint { font-size: 12px; margin: 4px 0 0; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 600; background: var(--code-bg); color: var(--muted); border: 1px solid var(--border); }
+  .badge.ok { background: var(--ok-bg); color: var(--ok-text); border-color: transparent; }
+  .badge.warn { background: var(--warn-bg); color: var(--warn-text); border-color: transparent; }
+  .badge.err { background: var(--err-bg); color: var(--err-text); border-color: transparent; }
+  .status-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  label.field { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
+  input[type=text], input[type=password], input[type=number], textarea { width: 100%; border: 1px solid var(--border); border-radius: 8px; background: var(--input-bg); color: var(--text); padding: 8px 10px; font: inherit; }
+  textarea { min-height: 90px; font-family: var(--mono); font-size: 12.5px; resize: vertical; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .check { display: inline-flex; gap: 8px; align-items: center; color: var(--text); font-size: 13px; }
+  button { border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; background: var(--panel); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+  button.primary { background: var(--accent); color: #05201d; border-color: transparent; }
+  html:not([data-theme="dark"]) button.primary { color: #ffffff; }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  button.danger { color: var(--err-text); border-color: var(--err-bg); }
+  button.small { padding: 4px 10px; font-size: 12px; font-weight: 500; }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  .banner { border-radius: 10px; padding: 10px 12px; font-size: 13px; display: none; border: 1px solid transparent; }
+  .banner.ok { display: block; background: var(--ok-bg); color: var(--ok-text); }
+  .banner.warn { display: block; background: var(--warn-bg); color: var(--warn-text); }
+  .banner.err { display: block; background: var(--err-bg); color: var(--err-text); }
+  code { background: var(--code-bg); padding: 2px 6px; border-radius: 6px; font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
+  pre { margin: 10px 0 0; padding: 12px; border-radius: 10px; overflow: auto; background: var(--code-bg); border: 1px solid var(--border); font: 12px/1.55 var(--mono); }
+  .keybox { display: none; }
+  .keybox.open { display: block; }
+  ul.files { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+  ul.files li { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .file-name { font-family: var(--mono); font-weight: 600; }
+  .file-meta { color: var(--muted); font-size: 12px; }
+  .editor { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 16px; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  @media (max-width: 560px) { body { padding: 16px 12px 32px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>TypeSafe (Jev)</h1>
+      <div class="sub">TypeSafe connects through separate auth files: each one has its own API key, base URL, timeout, and console cookie for balance tracking.</div>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" role="status"></div>
+
+  <div class="card">
+    <h2>Plugin</h2>
+    <div class="status-grid" id="statusGrid"><span class="badge">loading…</span></div>
+    <p class="hint" id="statusHint"></p>
+  </div>
+
+  <div class="card keybox" id="keyBox">
+    <h2>Management key</h2>
+    <p class="hint">Could not read the management key automatically. Enter it manually — it will be kept in this tab only.</p>
+    <div class="row" style="margin-top:10px">
+      <input id="manualKey" type="password" autocomplete="off" placeholder="management key" style="max-width:420px">
+      <button onclick="saveManualKey()">Apply</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>TypeSafe auth files</h2>
+    <div class="row" style="justify-content: space-between">
+      <span class="hint" style="margin:0">Each file is a separate credential in management.html (Auth Files / Quota Management).</span>
+      <button class="primary small" onclick="newCredential()">New credential</button>
+    </div>
+    <ul class="files" id="filesList" style="margin-top:12px"></ul>
+
+    <div class="editor" id="editor" style="display:none">
+      <h2 id="editorTitle">Credential</h2>
+      <div class="grid">
+        <label class="field">File name
+          <input id="filename" type="text" placeholder="typesafe.json" autocomplete="off">
+        </label>
+        <label class="field">Label
+          <input id="label" type="text" placeholder="Personal" autocomplete="off">
+        </label>
+        <label class="field">API key
+          <input id="apiKey" type="password" autocomplete="off">
+        </label>
+        <label class="field">Base URL
+          <input id="baseUrl" type="text" placeholder="https://api.typesafe.ai" autocomplete="off">
+        </label>
+        <label class="field">Request timeout
+          <input id="timeout" type="text" placeholder="5m" autocomplete="off">
+        </label>
+        <label class="field" style="grid-column: 1 / -1">Console cookie (for real balance and credits)
+          <textarea id="consoleCookie" spellcheck="false" placeholder="Cookie: ... from a GET https://console.typesafe.ai/api/billing/overview request"></textarea>
+        </label>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <label class="check"><input id="enabled" type="checkbox" checked> Credential enabled</label>
+        <label class="check"><input id="clearConsoleCookie" type="checkbox"> Remove saved console cookie</label>
+      </div>
+      <p class="hint" id="editorHint"></p>
+      <div class="actions">
+        <button class="primary" id="saveBtn" onclick="saveCredential()">Save</button>
+        <button id="testBtn" onclick="testCredential()">Test connection</button>
+        <button class="small" onclick="cancelEdit()">Cancel</button>
+        <button class="danger small" id="deleteBtn" onclick="deleteCredential()">Delete</button>
+      </div>
+      <div class="banner" id="testBanner" style="margin-top:12px"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>TypeSafe-format endpoint</h2>
+    <div class="row" style="justify-content: space-between">
+      <span class="muted">System One:</span>
+      <code id="endpointUrl"></code>
+      <button class="small" onclick="copyText(document.getElementById('endpointUrl').textContent)">Copy</button>
+    </div>
+    <div class="row" style="justify-content: space-between; margin-top:6px">
+      <span class="muted">SDK base URL:</span>
+      <code id="sdkBaseUrl"></code>
+      <button class="small" onclick="copyText(document.getElementById('sdkBaseUrl').textContent)">Copy</button>
+    </div>
+    <p class="hint">Clients can use a CPA key, in which case the request goes through the selected TypeSafe auth file. For <code>GET /v1/models</code>, official SDKs send <code>X-TypeSafe-SDK</code>.</p>
+    <pre id="curlExample"></pre>
+  </div>
+</div>
+
+<script>
+(function () {
+  const ENC_PREFIX_V2 = 'enc::v2::';
+  const ENC_PREFIX_V1 = 'enc::v1::';
+  const SECRET_SALT = 'cli-proxy-api-webui::secure-storage';
+  const SESSION_KEY = 'typesafe_mgmt_key';
+  let state = { key: '', files: [], editing: null, raw: {}, plugin: null, status: null, busy: false };
+
+  function fromBase64(text) {
+    const binary = atob(text);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+  function deobfuscate(value) {
+    if (!value) return value;
+    const legacy = value.startsWith(ENC_PREFIX_V1);
+    const current = value.startsWith(ENC_PREFIX_V2);
+    if (!legacy && !current) return value;
+    try {
+      const prefixLen = legacy ? ENC_PREFIX_V1.length : ENC_PREFIX_V2.length;
+      const bytes = fromBase64(value.slice(prefixLen));
+      const salt = legacy ? SECRET_SALT + '|' + location.host + '|' + navigator.userAgent : SECRET_SALT + '|' + location.host;
+      const keyBytes = new TextEncoder().encode(salt);
+      const out = new Uint8Array(bytes.length);
+      for (let i = 0; i < bytes.length; i++) out[i] = bytes[i] ^ keyBytes[i % keyBytes.length];
+      return new TextDecoder().decode(out);
+    } catch (_) { return value; }
+  }
+  function readManagementKey() {
+    try {
+      const raw = localStorage.getItem('cli-proxy-auth');
+      if (raw) {
+        const text = deobfuscate(raw);
+        try {
+          const parsed = JSON.parse(text);
+          const data = parsed && parsed.state ? parsed.state : parsed;
+          if (data && typeof data.managementKey === 'string' && data.managementKey.trim()) return data.managementKey.trim();
+        } catch (_) {}
+        if (text && text !== raw && /^[A-Za-z0-9._~-]+$/.test(text.trim())) return text.trim();
+      }
+    } catch (_) {}
+    const plain = localStorage.getItem('managementKey') || localStorage.getItem('management_key');
+    if (plain) return plain.replace(/^"|"$/g, '').trim();
+    return (sessionStorage.getItem(SESSION_KEY) || '').trim();
+  }
+  function applyParentTheme() {
+    try {
+      const theme = window.parent && window.parent !== window ? window.parent.document.documentElement.getAttribute('data-theme') : null;
+      if (theme === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+      if (theme === 'white') document.documentElement.removeAttribute('data-theme');
+    } catch (_) {}
+  }
+  function showBanner(message, kind) {
+    const b = document.getElementById('banner');
+    b.textContent = message || '';
+    b.className = 'banner' + (kind && message ? ' ' + kind : '');
+  }
+  function showTestBanner(message, kind) {
+    const b = document.getElementById('testBanner');
+    b.textContent = message || '';
+    b.className = 'banner' + (kind && message ? ' ' + kind : '');
+  }
+  function showKeyBox(open) { document.getElementById('keyBox').classList.toggle('open', Boolean(open)); }
+  function saveManualKey() {
+    const value = document.getElementById('manualKey').value.trim();
+    if (!value) return;
+    sessionStorage.setItem(SESSION_KEY, value);
+    state.key = value;
+    document.getElementById('manualKey').value = '';
+    showKeyBox(false);
+    loadAll();
+  }
+  function authHeaders(extra) {
+    const headers = Object.assign({ Accept: 'application/json' }, extra || {});
+    if (state.key) headers.Authorization = 'Bearer ' + state.key;
+    return headers;
+  }
+  async function api(path, options, retry) {
+    const opts = Object.assign({ method: 'GET' }, options || {});
+    opts.headers = authHeaders(opts.headers);
+    const res = await fetch(location.origin + path, opts);
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
+    if (!res.ok) {
+      const message = data && typeof data === 'object'
+        ? (data.error && (data.error.message || data.error) || data.message || ('HTTP ' + res.status))
+        : (data || ('HTTP ' + res.status));
+      if (res.status === 401 || res.status === 403) {
+        showKeyBox(true);
+        if (!retry) {
+          const manual = sessionStorage.getItem(SESSION_KEY);
+          if (manual && manual !== state.key) { state.key = manual; return api(path, options, true); }
+        }
+      }
+      throw new Error(typeof message === 'string' ? message : JSON.stringify(message));
+    }
+    return data;
+  }
+  async function apiText(path, options) {
+    const opts = Object.assign({ method: 'GET' }, options || {});
+    opts.headers = authHeaders(opts.headers);
+    const res = await fetch(location.origin + path, opts);
+    const text = await res.text();
+    if (!res.ok) throw new Error(text || ('HTTP ' + res.status));
+    return text;
+  }
+  function setBusy(busy) {
+    state.busy = busy;
+    ['saveBtn', 'testBtn', 'deleteBtn'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.disabled = busy;
+    });
+  }
+  function isTypeSafeFile(file) {
+    return file && (String(file.provider || '').toLowerCase() === 'typesafe' || String(file.type || '').toLowerCase() === 'typesafe');
+  }
+  function renderStatus() {
+    const plugin = state.plugin || {};
+    const status = state.status || {};
+    const grid = document.getElementById('statusGrid');
+    grid.textContent = '';
+    const addBadge = (label, kind) => {
+      const span = document.createElement('span');
+      span.className = 'badge' + (kind ? ' ' + kind : '');
+      span.textContent = label;
+      grid.appendChild(span);
+    };
+    addBadge(plugin.effective_enabled ? 'Plugin active' : (plugin.registered ? 'Plugin disabled' : 'Plugin not registered'), plugin.effective_enabled ? 'ok' : 'warn');
+    addBadge('TypeSafe auth files: ' + state.files.length, state.files.length ? 'ok' : 'warn');
+    addBadge('Models: ' + (status.models || []).map((m) => m.name).join(', '), '');
+    document.getElementById('statusHint').textContent = plugin.effective_enabled
+      ? 'Connection settings live in each auth file. Quota and balance are tracked per credential.'
+      : 'Plugin is disabled. Enable it in Plugins → TypeSafe.';
+  }
+  function renderFiles() {
+    const list = document.getElementById('filesList');
+    list.textContent = '';
+    if (!state.files.length) {
+      const li = document.createElement('li');
+      li.className = 'file-meta';
+      li.textContent = 'No TypeSafe auth files yet. Click “New credential”.';
+      list.appendChild(li);
+      return;
+    }
+    state.files.forEach((file) => {
+      const li = document.createElement('li');
+      const info = document.createElement('div');
+      const name = document.createElement('div');
+      name.className = 'file-name';
+      name.textContent = file.name || file.id || 'credential';
+      const meta = document.createElement('div');
+      meta.className = 'file-meta';
+      const parts = [];
+      if (file.label) parts.push(file.label);
+      if (file.disabled) parts.push('disabled');
+      if (file.auth_index) parts.push('auth ' + file.auth_index);
+      meta.textContent = parts.join(' · ');
+      info.appendChild(name);
+      info.appendChild(meta);
+      const actions = document.createElement('div');
+      actions.className = 'row';
+      const edit = document.createElement('button');
+      edit.className = 'small';
+      edit.textContent = 'Edit';
+      edit.onclick = () => editCredential(file);
+      actions.appendChild(edit);
+      li.appendChild(info);
+      li.appendChild(actions);
+      list.appendChild(li);
+    });
+  }
+  function renderEndpoints() {
+    const origin = location.origin;
+    document.getElementById('endpointUrl').textContent = origin + '/v1/systemone';
+    document.getElementById('sdkBaseUrl').textContent = origin;
+    document.getElementById('curlExample').textContent = [
+      'curl ' + origin + '/v1/systemone \\',
+      '  -H "Authorization: Bearer $CPA_CLIENT_KEY" \\',
+      '  -H "Content-Type: application/json" \\',
+      '  -d \'{"model":"jev-latest","state":"Hello!","questions":{"is_urgent":{"type":"noul","instructions":"Is this urgent?"}}}\''
+    ].join('\n');
+  }
+  function fieldValue(record, keys) {
+    for (const key of keys) {
+      if (typeof record[key] === 'string' && record[key].trim()) return record[key].trim();
+    }
+    return '';
+  }
+  function setEditorVisible(visible) {
+    document.getElementById('editor').style.display = visible ? 'block' : 'none';
+  }
+  function resetForm() {
+    ['filename', 'label', 'apiKey', 'baseUrl', 'timeout', 'consoleCookie'].forEach((id) => {
+      const el = document.getElementById(id);
+      el.value = '';
+      el.readOnly = false;
+    });
+    document.getElementById('enabled').checked = true;
+    document.getElementById('clearConsoleCookie').checked = false;
+    showTestBanner('', '');
+  }
+  function newCredential() {
+    state.editing = null;
+    state.raw = {};
+    resetForm();
+    const existing = new Set(state.files.map((f) => f.name));
+    let name = 'typesafe.json';
+    let index = 2;
+    while (existing.has(name)) { name = 'typesafe-' + index + '.json'; index++; }
+    document.getElementById('filename').value = name;
+    document.getElementById('label').value = 'TypeSafe';
+    document.getElementById('baseUrl').value = 'https://api.typesafe.ai';
+    document.getElementById('timeout').value = '5m';
+    document.getElementById('editorTitle').textContent = 'New TypeSafe credential';
+    document.getElementById('apiKey').placeholder = 'ts_... or ${TYPESAFE_API_KEY}';
+    document.getElementById('consoleCookie').placeholder = 'Cookie: ... from console.typesafe.ai/billing';
+    document.getElementById('editorHint').textContent = 'Fields api_key/base_url/request_timeout/console_cookie are stored in the auth file JSON.';
+    document.getElementById('deleteBtn').style.display = 'none';
+    setEditorVisible(true);
+  }
+  async function editCredential(file) {
+    if (state.busy) return;
+    setBusy(true);
+    try {
+      const rawText = await apiText('/v8/management/credentials/download?name=' + encodeURIComponent(file.name));
+      const record = JSON.parse(rawText);
+      state.editing = file;
+      state.raw = record || {};
+      resetForm();
+      document.getElementById('filename').value = file.name;
+      document.getElementById('filename').readOnly = true;
+      document.getElementById('label').value = fieldValue(record, ['label']) || '';
+      document.getElementById('baseUrl').value = fieldValue(record, ['base_url', 'baseUrl', 'base-url']) || 'https://api.typesafe.ai';
+      document.getElementById('timeout').value = fieldValue(record, ['request_timeout', 'requestTimeout', 'request-timeout']) || '5m';
+      document.getElementById('enabled').checked = record.disabled !== true;
+      document.getElementById('apiKey').placeholder = fieldValue(record, ['api_key', 'apiKey', 'api-key', 'key'])
+        ? 'Saved; leave empty to keep unchanged'
+        : 'Paste the TypeSafe API key';
+      document.getElementById('consoleCookie').placeholder = fieldValue(record, ['console_cookie', 'consoleCookie', 'console-cookie', 'cookie'])
+        ? 'Saved; leave empty to keep unchanged'
+        : 'Cookie: ... from console.typesafe.ai/billing';
+      document.getElementById('editorTitle').textContent = 'TypeSafe credential: ' + file.name;
+      document.getElementById('editorHint').textContent = 'Secrets are not shown again. Leave a field empty to keep the current value.';
+      document.getElementById('deleteBtn').style.display = '';
+      setEditorVisible(true);
+    } catch (err) {
+      showBanner('Failed to read auth file: ' + (err && err.message ? err.message : String(err)), 'err');
+    } finally {
+      setBusy(false);
+    }
+  }
+  function cancelEdit() {
+    state.editing = null;
+    state.raw = {};
+    setEditorVisible(false);
+    showTestBanner('', '');
+  }
+  async function saveCredential() {
+    if (state.busy) return;
+    const filename = document.getElementById('filename').value.trim();
+    if (!/^[A-Za-z0-9._-]+\.json$/i.test(filename)) {
+      showBanner('File name must end with .json and contain only letters, digits, ., _, -', 'err');
+      return;
+    }
+    const apiKeyInput = document.getElementById('apiKey').value.trim();
+    const existingApiKey = fieldValue(state.raw, ['api_key', 'apiKey', 'api-key', 'key']);
+    const apiKey = apiKeyInput || existingApiKey;
+    if (!apiKey) {
+      showBanner('API key is required for a TypeSafe auth file.', 'err');
+      return;
+    }
+    const record = Object.assign({}, state.raw || {});
+    record.type = 'typesafe';
+    if (!record.id) {
+      record.id = 'typesafe-' + filename.replace(/\.json$/i, '').replace(/[^A-Za-z0-9._-]/g, '-');
+    }
+    record.label = document.getElementById('label').value.trim() || filename.replace(/\.json$/i, '');
+    record.api_key = apiKey;
+    delete record.apiKey; delete record['api-key']; delete record.key;
+    const baseUrl = document.getElementById('baseUrl').value.trim();
+    if (baseUrl) record.base_url = baseUrl; else delete record.base_url;
+    delete record.baseUrl; delete record['base-url'];
+    const timeout = document.getElementById('timeout').value.trim();
+    if (timeout) record.request_timeout = timeout; else delete record.request_timeout;
+    delete record.requestTimeout; delete record['request-timeout'];
+    const cookieInput = document.getElementById('consoleCookie').value.trim();
+    const clearCookie = document.getElementById('clearConsoleCookie').checked;
+    if (clearCookie) {
+      delete record.console_cookie; delete record.consoleCookie; delete record['console-cookie']; delete record.cookie;
+    } else if (cookieInput) {
+      record.console_cookie = cookieInput.replace(/\s+/g, ' ');
+      delete record.consoleCookie; delete record['console-cookie']; delete record.cookie;
+    }
+    record.disabled = !document.getElementById('enabled').checked;
+
+    setBusy(true);
+    showBanner('Saving auth file…', '');
+    try {
+      await api('/v8/management/credentials?name=' + encodeURIComponent(filename), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(record)
+      });
+      await loadAll();
+      const savedFile = state.files.find((f) => f.name === filename);
+      if (savedFile) {
+        setBusy(false);
+        await editCredential(savedFile);
+        showBanner('Auth file saved; credential applied.', 'ok');
+      } else {
+        showBanner('Auth file saved.', 'ok');
+      }
+    } catch (err) {
+      showBanner('Save failed: ' + (err && err.message ? err.message : String(err)), 'err');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function deleteCredential() {
+    if (!state.editing || state.busy) return;
+    if (!window.confirm('Delete TypeSafe credential ' + state.editing.name + '?')) return;
+    setBusy(true);
+    try {
+      await api('/v8/management/credentials', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ names: [state.editing.name] })
+      });
+      cancelEdit();
+      await loadAll();
+      showBanner('Credential deleted.', 'ok');
+    } catch (err) {
+      showBanner('Delete failed: ' + (err && err.message ? err.message : String(err)), 'err');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function testCredential() {
+    if (state.busy) return;
+    const apiKey = document.getElementById('apiKey').value.trim() || fieldValue(state.raw, ['api_key', 'apiKey', 'api-key', 'key']);
+    const baseUrl = document.getElementById('baseUrl').value.trim() || 'https://api.typesafe.ai';
+    if (!apiKey) {
+      showTestBanner('Enter an API key (or save one in the auth file).', 'err');
+      return;
+    }
+    setBusy(true);
+    showTestBanner('Testing connection to TypeSafe…', '');
+    try {
+      const result = await api('/v0/management/plugins/cpa-typesafe/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 'api-key': apiKey, 'base-url': baseUrl })
+      });
+      if (result && result.ok) {
+        const names = (result.models || []).map((m) => m.name).join(', ') || '—';
+        showTestBanner('Connection works: HTTP ' + result.status + ', ' + result.latency_ms + ' ms. Models: ' + names, 'ok');
+      } else {
+        const statusText = result && result.status ? ' (HTTP ' + result.status + ')' : '';
+        showTestBanner('Connection error' + statusText + ': ' + ((result && result.error) || 'unknown error'), 'err');
+      }
+    } catch (err) {
+      showTestBanner('Test failed: ' + (err && err.message ? err.message : String(err)), 'err');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function loadAll() {
+    if (!state.key) state.key = readManagementKey();
+    if (!state.key) {
+      showKeyBox(true);
+      document.getElementById('statusGrid').textContent = '';
+      const span = document.createElement('span');
+      span.className = 'badge warn';
+      span.textContent = 'Management key required';
+      document.getElementById('statusGrid').appendChild(span);
+      renderEndpoints();
+      return;
+    }
+    try {
+      const [pluginsResponse, status, credentials] = await Promise.all([
+        api('/v8/management/plugins'),
+        api('/v0/management/plugins/cpa-typesafe/status'),
+        api('/v8/management/credentials?page_size=500')
+      ]);
+      state.plugin = (pluginsResponse.plugins || []).find((item) => item.id === 'cpa-typesafe') || null;
+      state.status = status;
+      state.files = (credentials.files || []).filter(isTypeSafeFile);
+      showKeyBox(false);
+      renderStatus();
+      renderFiles();
+      if (!state.plugin) showBanner('Plugin cpa-typesafe not found.', 'warn');
+      else if (!state.plugin.effective_enabled) showBanner('TypeSafe plugin is disabled in Plugins → TypeSafe.', 'warn');
+      else {
+        const banner = document.getElementById('banner');
+        if (banner.textContent && !banner.classList.contains('ok')) { banner.className = 'banner'; banner.textContent = ''; }
+      }
+    } catch (err) {
+      showBanner('Failed to load state: ' + (err && err.message ? err.message : String(err)), 'err');
+    }
+  }
+  async function copyText(value) {
+    try {
+      await navigator.clipboard.writeText(value);
+      showBanner('Copied to clipboard.', 'ok');
+    } catch (_) {}
+  }
+  window.saveManualKey = saveManualKey;
+  window.newCredential = newCredential;
+  window.cancelEdit = cancelEdit;
+  window.saveCredential = saveCredential;
+  window.deleteCredential = deleteCredential;
+  window.testCredential = testCredential;
+  window.copyText = copyText;
+
+  applyParentTheme();
+  renderEndpoints();
+  loadAll();
+})();
+</script>
+</body>
+</html>
